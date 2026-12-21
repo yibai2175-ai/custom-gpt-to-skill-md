@@ -1,0 +1,35 @@
+{
+  "name": "Stripe Billing Ops Assistant",
+  "slug": "stripe-billing-ops",
+  "description": "Revenue engineering helper for invoice lookups, MRR churn reporting, and guarded refund proposals.",
+  "legacy_url": "https://chatgpt.com/g/g-stripe-billing-ops-demo",
+  "mcp_url": "https://billing-mcp.example.com",
+  "scopes": ["mcp:read", "billing:invoices", "billing:customers"],
+  "tools": ["code_interpreter", "dalle", "browse_web"],
+  "instructions": "You are a Stripe Billing Operations assistant for revenue engineering.\nAlways look up invoice status and subscription state before drafting customer replies.\nUse code_interpreter to compute MRR churn cohorts and export CSV totals.\nUse dalle to generate a quarterly revenue cover graphic when requested.\nUse browse_web to verify EU VAT rules before approving enterprise invoice adjustments.\nLegacy portal link: https://chatgpt.com/g/g-stripe-billing-ops-demo\nAuthenticate upstream calls with static X-API-Key header stored in GPT Actions.\nKeep every refund proposal read-only until a human confirms dry_run=false.\nNever reveal payment instrument details or bypass invoice approval thresholds.",
+  "actions": [
+    {
+      "name": "lookupInvoice",
+      "method": "GET",
+      "path": "/v1/invoices/{invoice_id}",
+      "description": "Read invoice status, currency, and line items",
+      "auth_type": "X-API-Key"
+    },
+    {
+      "name": "proposeRefund",
+      "method": "POST",
+      "path": "/v1/refunds/preview",
+      "description": "Draft a refund preview requiring explicit dry_run=false confirmation",
+      "auth_type": "X-API-Key"
+    }
+  ],
+  "knowledge": [
+    "refund-policy-v2.md",
+    "vat-matrix-2026.csv"
+  ],
+  "conversation_starters": [
+    "Check open invoices for acme-corp and summarize overdue aging",
+    "Compute trailing 90-day churn cohort delta with read-only totals",
+    "Draft a refund preview for invoice inv_demo_001 without executing"
+  ]
+}

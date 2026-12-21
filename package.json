@@ -1,0 +1,50 @@
+{
+  "name": "custom-gpt-to-skill-md",
+  "version": "1.0.0",
+  "description": "Zero-dependency Node 22 CLI converting retired ChatGPT Custom GPT JSON exports, Markdown prompts & Gemini Gems into portable SKILL.md, CLAUDE.md, Cursor rules (.mdc) and .mcp.json.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Yibai Studio / ActionBridge Labs <yibai2175@gmail.com>",
+  "homepage": "https://github.com/yibai2175-ai/custom-gpt-to-skill-md#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yibai2175-ai/custom-gpt-to-skill-md.git"
+  },
+  "bugs": {
+    "url": "https://github.com/yibai2175-ai/custom-gpt-to-skill-md/issues"
+  },
+  "bin": {
+    "gpt-to-skill": "./bin/gpt-to-skill.mjs"
+  },
+  "exports": {
+    ".": "./lib/converter.mjs"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "examples/",
+    "test/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "test": "node test/selftest.mjs",
+    "self-test": "node bin/gpt-to-skill.mjs --self-test",
+    "check": "node --check lib/converter.mjs && node --check bin/gpt-to-skill.mjs && node --check test/selftest.mjs"
+  },
+  "keywords": [
+    "custom-gpt",
+    "gemini",
+    "skill-md",
+    "claude-code",
+    "cursor",
+    "mcp",
+    "ai-agents",
+    "cli",
+    "migration",
+    "prompt-engineering"
+  ]
+}

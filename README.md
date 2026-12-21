@@ -1,0 +1,165 @@
+# custom-gpt-to-skill-md
+
+[![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+[![Node >= 22](https://img.shields.io/badge/node-%3E%3D22-brightgreen.svg)](https://nodejs.org/)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-emerald.svg)](./package.json)
+[![MCP OAuth 2.1](https://img.shields.io/badge/MCP-RFC%209728%20%2B%20PKCE%20S256-38bdf8.svg)](https://github.com/yibai2175-ai/mcp-oauth21-starter)
+
+**Zero-dependency Node 22 CLI** that converts retired **ChatGPT Custom GPT JSON exports** (including nested `gizmo` dumps), **Markdown prompts**, and **Gemini Gem instruction dumps** into portable, version-controlled agent configs:
+
+- **`SKILL.md`** — Clean YAML frontmatter + portable MCP tool mappings + migration audit table
+- **`CLAUDE.md`** — Ready-to-drop Claude Code project instructions & guardrails
+- **`.cursor/rules/<slug>.mdc`** — Scoped Cursor rule file with MDC frontmatter
+- **`.mcp.json`** — Canonical Streamable HTTP `/mcp` server config with OAuth 2.1 / RFC 9728 scope metadata
+
+> **Prefer zero-install in your browser?** Try the free client-side [Custom GPT & Gemini Gem to SKILL.md Converter](https://yibai2175-ai.github.io/tools/skill-md-converter/) — zero backend, zero uploads, instant diff & download.
+
+---
+
+## Why This Exists
+
+Proprietary Custom GPT portals and Gemini Gems lock prompts, tool references, and static API keys inside single-vendor UIs. When you migrate to **Claude Code**, **Cursor**, **VS Code**, or **Codex** over **Remote MCP**, raw prompt pastes break immediately on:
+
+- OpenAI-only tool tokens (`code_interpreter`, `dalle`, `browse_web`, `file_search`, `my_files`)
+- Retired links (`chatgpt.com/g/...`, `gemini.google.com/gem/...`)
+- Google Drive / Workspace extension lock-ins (`@Google Drive`, `Google Workspace extension`, `docs.google.com/...`)
+- Shared static credentials (`X-API-Key`, legacy `GPT Actions` auth, or leaked API keys / Bearer tokens)
+
+`custom-gpt-to-skill-md` **audits, flags, masks, and rewrites** these lock-ins deterministically using Node 22 built-ins only — **no npm install, no network calls, no telemetry**.
+
+---
+
+## Quick Start
+
+Requires **Node.js >= 22**.
+
+```bash
+git clone https://github.com/yibai2175-ai/custom-gpt-to-skill-md.git
+cd custom-gpt-to-skill-md
+
+# Run built-in self-test + full fixture suite
+node bin/gpt-to-skill.mjs --self-test
+node test/selftest.mjs
+
+# Convert a Custom GPT JSON export into all 4 portable files
+node bin/gpt-to-skill.mjs examples/stripe-custom-gpt.json --out-dir ./migrated/stripe
+
+# Convert a Gemini Gem Markdown dump to SKILL.md on stdout
+node bin/gpt-to-skill.mjs examples/gemini-gem-research-sop.md --format skill
+
+# Convert a nested OpenAI gizmo JSON export to Cursor rule + JSON audit report
+node bin/gpt-to-skill.mjs examples/support-ops-gpt.json --format cursor --json
+
+# Pipe directly from stdin
+cat prompt.md | node bin/gpt-to-skill.mjs - --name "Ops Assistant" --mcp-url https://ops.example.com
+```
+
+---
+
+## CLI Reference
+
+```text
+gpt-to-skill <input-file | -> [options]
+```
+
+| Flag | Description |
+| :--- | :--- |
+| `-i, --input <path>` | Input file path (`.json` or `.md`), or `-` for stdin |
+| `-f, --format <fmt>` | Output format: `all` \| `skill` \| `claude` \| `cursor` \| `mcp` (default: `all`) |
+| `-o, --out-dir <dir>` | Write generated files to directory (creates `.cursor/rules/` automatically) |
+| `--json` | Emit structured JSON report (`meta`, `summary`, `findings`, `files`) to stdout |
+| `--name <title>` | Override skill display name |
+| `--slug <slug>` | Override output slug (used for `.cursor/rules/<slug>.mdc` and `mcpServers` key) |
+| `--mcp-url <url>` | Override target Streamable HTTP MCP endpoint (normalized to canonical `/mcp`) |
+| `--scopes <csv>` | Comma-separated OAuth 2.1 scopes (default: `mcp:read`) |
+| `--keep-tokens` | Flag vendor-locked tokens and Workspace references without rewriting them |
+| `--keep-urls` | Flag retired ChatGPT/Gemini URLs without stripping them |
+| `--self-test` | Run built-in zero-filesystem verification checks and exit |
+| `-v, --version` | Print version and exit |
+| `-h, --help` | Show CLI help and exit |
+
+---
+
+## Vendor Lock-In & Secret Detection Rules
+
+| Rule ID | Detects | Action | Portable Replacement |
+| :--- | :--- | :--- | :--- |
+| `static_secret_token` | `sk_live_...`, `sk_test_...`, `sk-...`, `AIza...`, `ghp_...`, `AKIA...`, hardcoded `Bearer <token>` | `REDACTED` | `[REDACTED_STATIC_SECRET]` (masked length in audit reports) |
+| `code_interpreter` | `code_interpreter` | `REPLACED` | `mcp_sandbox_exec` |
+| `dalle` | `dalle`, `DALL-E`, `dall-e-3` | `REPLACED` | `mcp_image_generate` |
+| `browse_web` | `browse_web`, `web_browsing`, `web_search_tool` | `REPLACED` | `mcp_web_fetch` |
+| `file_search` | `file_search`, `my_files`, `vector_store_id` | `REPLACED` | `mcp_knowledge_search` |
+| `chatgpt_url` | `chatgpt.com/g/...`, `chat.openai.com/g/...` | `STRIPPED` | `[removed retired Custom GPT URL]` |
+| `gemini_url` | `gemini.google.com/gem...` | `STRIPPED` | `[removed retired Gemini Gem URL]` |
+| `drive_url` | `drive.google.com/...`, `docs.google.com/...` | `FLAGGED` | `https://mcp.example.com/resources/doc` |
+| `workspace_ext` | `@Google Drive`, `Google Workspace extension`, `Google Docs/Sheets/Slides/Gmail/Calendar` | `FLAGGED` | `portable MCP resource provider` |
+| `static_api_key` | `X-API-Key`, `GPT Actions`, `x-api-token` | `FLAGGED` | `OAuth 2.1 Bearer (RFC 9728 + PKCE S256)` |
+
+---
+
+## Included Before / After Fixtures
+
+Inspect real inputs alongside their generated outputs right in [`examples/`](./examples):
+
+| Fixture (Before) | Source Format | Generated Artifacts (After) | Audit Summary |
+| :--- | :--- | :--- | :--- |
+| [`examples/stripe-custom-gpt.json`](./examples/stripe-custom-gpt.json) | Custom GPT JSON + Actions | [`examples/expected/stripe-billing-ops/`](./examples/expected/stripe-billing-ops/) | 12 findings · 6 replaced · 2 stripped · 4 flagged (`80/100`) |
+| [`examples/gemini-gem-research-sop.md`](./examples/gemini-gem-research-sop.md) | Gemini Gem Markdown + Frontmatter | [`examples/expected/gemini-gem-research-sop/`](./examples/expected/gemini-gem-research-sop/) | 10 findings · 3 replaced · 2 stripped · 5 flagged (`75/100`) |
+| [`examples/support-ops-gpt.json`](./examples/support-ops-gpt.json) | Nested OpenAI `gizmo` JSON | [`examples/expected/support-ops-triage-gpt/`](./examples/expected/support-ops-triage-gpt/) | 12 findings · 6 replaced · 2 stripped · 4 flagged (`80/100`) |
+
+---
+
+## Programmatic ESM API
+
+```js
+import { convert, selectFormatFiles, runSelfTest } from "custom-gpt-to-skill-md";
+
+const result = convert(rawPromptOrJson, {
+  sourceFile: "billing-gpt.json",
+  mcpUrl: "https://billing-mcp.example.com",
+  scopes: ["mcp:read", "billing:invoices"]
+});
+
+console.log(result.summary); // { totalFindings, replacedCount, strippedCount, flaggedCount, redactedCount, portabilityScore, status }
+console.log(result.files["SKILL.md"]);
+console.log(result.files[".mcp.json"]);
+
+// Filter to a single target artifact:
+const cursorOnly = selectFormatFiles(result.files, "cursor", result.cursorRulePath);
+```
+
+---
+
+## Verification
+
+```bash
+npm run check      # node --check on lib/, bin/, and test/
+npm test           # 10 unit + fixture + secret-redaction + CLI integration checks
+npm run self-test  # Built-in zero-filesystem self-test (5/5 checks)
+```
+
+---
+
+## Ship the Full Remote MCP Stack (ActionBridge Labs)
+
+Converting your prompt is step one. Next, back your `SKILL.md` with a **production OAuth 2.1 + RFC 9728 Streamable HTTP MCP server** and verify compliance before rollout.
+
+### Free Open-Source Tools
+- **[Skill.md Browser Converter](https://yibai2175-ai.github.io/tools/skill-md-converter/)** — Zero-backend web UI for instant prompt conversion & diffing
+- **[`actionbridge-mcp`](https://github.com/yibai2175-ai/actionbridge-mcp)** — Full reference toolkit for migrating Custom GPT Actions & Gemini Gems to OAuth 2.1 Remote MCP servers ([Live Linter](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app))
+- **[`mcp-rfc9728-probe`](https://github.com/yibai2175-ai/mcp-rfc9728-probe)** — Zero-dependency CLI & GitHub Action probing RFC 9728, `401 WWW-Authenticate`, PKCE `S256` & Streamable HTTP
+- **[`mcp-oauth21-starter`](https://github.com/yibai2175-ai/mcp-oauth21-starter)** — Minimal dual-runtime (Node 22 + Cloudflare Worker) OAuth 2.1 MCP server template
+
+### Production Kits & Done-For-You Migration
+| Option | What You Get | Link |
+| :--- | :--- | :--- |
+| **Pack 06 `v3.0` — 12 Production MCP Templates (36 Guarded Tools)** | Dual-runtime Node 22 + Cloudflare Worker servers (Stripe, Slack, HubSpot, Notion, Linear, GitHub, Postgres, Sheets, Airtable, Jira, Zendesk, Supabase) with RFC 9728 + PKCE `S256` + `dry_run: true` guards | [**Get Pack 06 v3.0 — \$19 w/ `MCP19`**](https://yibai4.gumroad.com/l/wzhtph) (regular \$29) |
+| **ActionBridge All-Access Migration Pass** | Complete developer toolkit access across templates, checklists, and updates | [**Get the \$29 Pass**](https://yibai4.gumroad.com/l/axmezq) |
+| **48-Hour Custom GPT / Gem → MCP Migration Sprint** | Done-for-you conversion of your legacy GPT Actions / Gemini Gems into a hardened OAuth 2.1 Remote MCP server + `SKILL.md` / `CLAUDE.md` / Cursor bundle + RFC 9728 probe sign-off | [**Book the \$149 Sprint**](https://yibai4.gumroad.com/l/tzjabr) |
+
+---
+
+## License & Contact
+
+MIT License — Copyright (c) 2026 **Yibai Studio / ActionBridge Labs**.  
+Questions or sprint inquiries: `yibai2175@gmail.com` · [yibai2175-ai.github.io](https://yibai2175-ai.github.io/) · [github.com/yibai2175-ai](https://github.com/yibai2175-ai)

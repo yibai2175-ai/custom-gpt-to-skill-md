@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "support-ops-triage-gpt": {
+      "type": "http",
+      "url": "https://support-mcp.example.com/mcp",
+      "description": "SLA-aware ticket triage assistant that digests threads and drafts guarded responses without auto-sending.",
+      "oauth": {
+        "mode": "rfc9728-pkce-s256",
+        "scopes": [
+          "mcp:read",
+          "tickets:read",
+          "tickets:draft"
+        ]
+      }
+    }
+  }
+}

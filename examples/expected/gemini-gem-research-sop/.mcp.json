@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "gemini-gem-research-sop": {
+      "type": "http",
+      "url": "https://research-mcp.example.com/mcp",
+      "description": "Synthesizes primary technical benchmarks, standards notes, and release audits with inline citations.",
+      "oauth": {
+        "mode": "rfc9728-pkce-s256",
+        "scopes": [
+          "mcp:read",
+          "corpus:search",
+          "docs:read"
+        ]
+      }
+    }
+  }
+}

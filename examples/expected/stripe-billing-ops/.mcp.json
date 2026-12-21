@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "stripe-billing-ops": {
+      "type": "http",
+      "url": "https://billing-mcp.example.com/mcp",
+      "description": "Revenue engineering helper for invoice lookups, MRR churn reporting, and guarded refund proposals.",
+      "oauth": {
+        "mode": "rfc9728-pkce-s256",
+        "scopes": [
+          "mcp:read",
+          "billing:invoices",
+          "billing:customers"
+        ]
+      }
+    }
+  }
+}
