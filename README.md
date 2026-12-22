@@ -146,14 +146,14 @@ Converting your prompt is step one. Next, back your `SKILL.md` with a **producti
 
 ### Free Open-Source Tools
 - **[Skill.md Browser Converter](https://yibai2175-ai.github.io/tools/skill-md-converter/)** — Zero-backend web UI for instant prompt conversion & diffing
-- **[`actionbridge-mcp`](https://github.com/yibai2175-ai/actionbridge-mcp)** — Full reference toolkit for migrating Custom GPT Actions & Gemini Gems to OAuth 2.1 Remote MCP servers ([Live Linter](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app))
+- **[`actionbridge-mcp`](https://github.com/yibai2175-ai/actionbridge-mcp)** — Live `v2.2.0` reference toolkit (12 `/mcp` tools, 24-model `/lab v6.5`) for migrating Custom GPT Actions & Gemini Gems to OAuth 2.1 Remote MCP servers ([Live Linter](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app))
 - **[`mcp-rfc9728-probe`](https://github.com/yibai2175-ai/mcp-rfc9728-probe)** — Zero-dependency CLI & GitHub Action probing RFC 9728, `401 WWW-Authenticate`, PKCE `S256` & Streamable HTTP
 - **[`mcp-oauth21-starter`](https://github.com/yibai2175-ai/mcp-oauth21-starter)** — Minimal dual-runtime (Node 22 + Cloudflare Worker) OAuth 2.1 MCP server template
 
 ### Production Kits & Done-For-You Migration
 | Option | What You Get | Link |
 | :--- | :--- | :--- |
-| **Pack 06 `v3.0` — 12 Production MCP Templates (36 Guarded Tools)** | Dual-runtime Node 22 + Cloudflare Worker servers (Stripe, Slack, HubSpot, Notion, Linear, GitHub, Postgres, Sheets, Airtable, Jira, Zendesk, Supabase) with RFC 9728 + PKCE `S256` + `dry_run: true` guards | [**Get Pack 06 v3.0 — \$19 w/ `MCP19`**](https://yibai4.gumroad.com/l/wzhtph) (regular \$29) |
+| **Pack 06 `v6.0` — 22 Production MCP Templates (66 Guarded Tools)** | Dual-runtime Node 22 + Cloudflare Worker servers (incl. Stripe, Slack, HubSpot, Notion, Linear, GitHub, Postgres, Sheets, Airtable, Jira, Zendesk, Supabase & more) with RFC 9728 + PKCE `S256` + `dry_run: true` guards | [**Get Pack 06 v6.0 — \$19 w/ `MCP19`**](https://yibai4.gumroad.com/l/wzhtph) (regular \$29) |
 | **ActionBridge All-Access Migration Pass** | Complete developer toolkit access across templates, checklists, and updates | [**Get the \$29 Pass**](https://yibai4.gumroad.com/l/axmezq) |
 | **48-Hour Custom GPT / Gem → MCP Migration Sprint** | Done-for-you conversion of your legacy GPT Actions / Gemini Gems into a hardened OAuth 2.1 Remote MCP server + `SKILL.md` / `CLAUDE.md` / Cursor bundle + RFC 9728 probe sign-off | [**Book the \$149 Sprint**](https://yibai4.gumroad.com/l/tzjabr) |
 
