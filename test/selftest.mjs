@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   VERSION,
   convert,
+  generateMarkdownSummary,
   normalizeMcpUrl,
   parseScopes,
   runSelfTest,
@@ -239,6 +240,63 @@ test("CLI: rejects invalid JSON, missing files, and unsupported format with non-
   assert.throws(() => {
     execFileSync(process.execPath, [BIN, "-"], { input: "{ bad json", stdio: "pipe" });
   });
+});
+
+test("generateMarkdownSummary() covers Custom GPT, Gemini Gem, PORTABLE, and redacted secret badges", () => {
+  const stripeRaw = fs.readFileSync(path.join(EXAMPLES, "stripe-custom-gpt.json"), "utf8");
+  const stripeRes = convert(stripeRaw, { sourceFile: "examples/stripe-custom-gpt.json" });
+  const stripeMd = generateMarkdownSummary(stripeRes);
+  assert.ok(stripeMd.includes("https://img.shields.io/badge/Skill%20Migration-NEEDS_REVIEW%2080%2F100-yellow"));
+  assert.ok(stripeMd.includes("ChatGPT Custom GPT (JSON)"));
+  assert.ok(stripeMd.includes("declared tool(s), 2 action(s)"));
+  assert.ok(stripeMd.includes("OAuth 2.1 Readiness"));
+  assert.ok(stripeMd.includes("UPGRADE_REQUIRED"));
+  assert.ok(stripeMd.includes("### Risk Flags & Remediation"));
+  assert.ok(stripeMd.includes("/tools/skill-md-converter/"));
+  assert.ok(stripeMd.includes("/jp/tools/skill-md-converter/"));
+
+  const gemRaw = fs.readFileSync(path.join(EXAMPLES, "gemini-gem-research-sop.md"), "utf8");
+  const gemRes = convert(gemRaw, { sourceFile: "examples/gemini-gem-research-sop.md" });
+  const gemMd = generateMarkdownSummary(gemRes);
+  assert.ok(gemMd.includes("Gemini Gem (Markdown)"));
+  assert.ok(gemMd.includes("workspace_ext"));
+
+  const cleanRes = convert("Summarize release notes concisely.", { name: "Release Summarizer" });
+  const cleanMd = generateMarkdownSummary(cleanRes);
+  assert.ok(cleanMd.includes("https://img.shields.io/badge/Skill%20Migration-PORTABLE%20100%2F100-brightgreen"));
+  assert.ok(cleanMd.includes("READY — no static credentials"));
+  assert.ok(cleanMd.includes("No vendor-locked tokens"));
+
+  const syntheticTok = ["sk", "live", "DUMMYTOKEN999988887777"].join("_");
+  const secretRes = convert(`Fallback key: ${syntheticTok}`, { name: "Secret Check" });
+  const secretMd = generateMarkdownSummary(secretRes);
+  assert.ok(secretMd.includes("-red)"));
+  assert.ok(secretMd.includes("ACTION_REQUIRED"));
+  assert.ok(!secretMd.includes(syntheticTok), "Raw secret must never leak into --markdown summary");
+});
+
+test("CLI: --markdown emits PR-comment summary and pairs cleanly with --out-dir", () => {
+  const md = execFileSync(
+    process.execPath,
+    [BIN, path.join(EXAMPLES, "stripe-custom-gpt.json"), "--markdown"],
+    { encoding: "utf8" }
+  );
+  assert.ok(md.startsWith("## Skill Migration Summary — `Stripe Billing Ops Assistant`"));
+  assert.ok(md.includes("img.shields.io/badge/Skill%20Migration-"));
+  assert.ok(md.includes("| **OAuth 2.1 Readiness** |"));
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gpt-to-skill-md-"));
+  try {
+    const combined = execFileSync(
+      process.execPath,
+      [BIN, path.join(EXAMPLES, "gemini-gem-research-sop.md"), "--format", "skill", "--out-dir", tmpDir, "--markdown"],
+      { encoding: "utf8" }
+    );
+    assert.ok(combined.includes("`SKILL.md`"));
+    assert.ok(fs.existsSync(path.join(tmpDir, "SKILL.md")));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);

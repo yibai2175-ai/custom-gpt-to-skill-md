@@ -35,4 +35,5 @@ jobs:
           set -euo pipefail
           npm run self-test
           node bin/gpt-to-skill.mjs examples/stripe-custom-gpt.json --json > /dev/null
+          node bin/gpt-to-skill.mjs examples/stripe-custom-gpt.json --markdown > /dev/null
           echo "All CLI smoke checks passed."

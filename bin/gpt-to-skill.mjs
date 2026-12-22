@@ -5,6 +5,7 @@ import {
   VERSION,
   VALID_FORMATS,
   convert,
+  generateMarkdownSummary,
   selectFormatFiles,
   runSelfTest
 } from "../lib/converter.mjs";
@@ -24,6 +25,7 @@ OPTIONS
   -f, --format <fmt>      Output format: ${VALID_FORMATS.join(" | ")} (default: all)
   -o, --out-dir <dir>     Write generated files to directory (creates subdirs)
       --json              Emit structured JSON report + generated files to stdout
+      --markdown          Emit GitHub PR-comment migration summary with shields.io badge
       --name <title>      Override skill display name
       --slug <slug>       Override output slug (used for .cursor/rules/<slug>.mdc)
       --mcp-url <url>     Override target Streamable HTTP MCP URL (normalized to /mcp)
@@ -36,12 +38,14 @@ OPTIONS
 
 EXAMPLES
   gpt-to-skill examples/stripe-custom-gpt.json --out-dir ./migrated/stripe
+  gpt-to-skill examples/stripe-custom-gpt.json --markdown
   gpt-to-skill examples/gemini-gem-research-sop.md --format skill
   gpt-to-skill examples/support-ops-gpt.json --format cursor --json
   cat prompt.md | gpt-to-skill - --name "Ops Helper" --mcp-url https://ops.example.com
 
 LINKS
   Web Converter:  https://yibai2175-ai.github.io/tools/skill-md-converter/
+  JP Converter:   https://yibai2175-ai.github.io/jp/tools/skill-md-converter/
   Source / Docs:  https://github.com/yibai2175-ai/custom-gpt-to-skill-md
 `.trimStart();
   process.stdout.write(text);
@@ -53,6 +57,7 @@ function parseArgs(argv) {
     format: "all",
     outDir: null,
     json: false,
+    markdown: false,
     name: undefined,
     slug: undefined,
     mcpUrl: undefined,
@@ -81,6 +86,8 @@ function parseArgs(argv) {
       opts.selfTest = true;
     } else if (arg === "--json") {
       opts.json = true;
+    } else if (arg === "--markdown") {
+      opts.markdown = true;
     } else if (arg === "--keep-tokens") {
       opts.stripTokens = false;
     } else if (arg === "--keep-urls") {
@@ -200,6 +207,11 @@ function main() {
       files: selectedFiles
     };
     process.stdout.write(JSON.stringify(payload, null, 2) + "\n");
+    return;
+  }
+
+  if (opts.markdown) {
+    process.stdout.write(generateMarkdownSummary(result, selectedFiles));
     return;
   }
 
