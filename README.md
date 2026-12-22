@@ -1,5 +1,6 @@
 # custom-gpt-to-skill-md
 
+[![CI](https://github.com/yibai2175-ai/custom-gpt-to-skill-md/actions/workflows/ci.yml/badge.svg)](https://github.com/yibai2175-ai/custom-gpt-to-skill-md/actions/workflows/ci.yml)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Node >= 22](https://img.shields.io/badge/node-%3E%3D22-brightgreen.svg)](https://nodejs.org/)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-emerald.svg)](./package.json)
@@ -13,6 +14,14 @@
 - **`.mcp.json`** — Canonical Streamable HTTP `/mcp` server config with OAuth 2.1 / RFC 9728 scope metadata
 
 > **Prefer zero-install in your browser?** Try the free client-side [Custom GPT & Gemini Gem to SKILL.md Converter](https://yibai2175-ai.github.io/tools/skill-md-converter/) — zero backend, zero uploads, instant diff & download.
+
+---
+
+## Visual Preview & Case Study
+
+![Converting Retired Custom GPTs and Gemini Gems into Portable SKILL.md Files](https://yibai2175-ai.github.io/assets/devto/fig_5333162.png)
+
+> **See how these checks ship in production:** [48h Stripe Custom GPT to OAuth 2.1 MCP Migration Case Study](https://yibai2175-ai.github.io/case-studies/stripe-gpt-to-mcp-48h/)
 
 ---
 
