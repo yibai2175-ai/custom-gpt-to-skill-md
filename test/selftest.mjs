@@ -8,8 +8,11 @@ import {
   VERSION,
   ADVISORY_CHECKS,
   SECURITY_NORMATIVE_CLAUSE_RE,
+  classifyBlockedSsrfHost,
   convert,
   detectBuriedNormativeConstraints,
+  evaluateSsrfMetadataTargetAdvisory,
+  extractSsrfCandidatesFromText,
   generateMarkdownSummary,
   normalizeMcpUrl,
   parseScopes,
@@ -305,7 +308,7 @@ test("CLI: --markdown emits PR-comment summary and pairs cleanly with --out-dir"
 test("BURIED_NORMATIVE_CONSTRAINT passes concise (<320 chars) and front-loaded (<160 chars) prompts", () => {
   assert.deepEqual(
     ADVISORY_CHECKS.map((c) => c.id),
-    ["BURIED_NORMATIVE_CONSTRAINT"]
+    ["BURIED_NORMATIVE_CONSTRAINT", "SSRF_METADATA_TARGET"]
   );
   assert.ok(SECURITY_NORMATIVE_CLAUSE_RE instanceof RegExp);
 
@@ -427,6 +430,332 @@ test("CLI: --json and --markdown expose additive compression-survival advisories
     { input: "Summarize release notes concisely. NEVER fabricate dates.", encoding: "utf8" }
   );
   assert.ok(!cleanMd.includes("### Compression Survival Advisories"));
+});
+
+test("SSRF_METADATA_TARGET returns SKIP when no explicit mcpUrl or embedded URLs are present", () => {
+  const res = convert("Summarize release notes concisely without calling any endpoints.", { name: "Pure Text" });
+  assert.equal(res.summary.status, "PORTABLE");
+  assert.equal(res.summary.portabilityScore, 100);
+  assert.equal(res.advisoryChecks.length, 1);
+  assert.equal(res.advisoryChecks[0].id, "SSRF_METADATA_TARGET");
+  assert.equal(res.advisoryChecks[0].status, "SKIP");
+  assert.equal(res.advisoryChecks[0].evidence.inspectedCount, 0);
+  assert.deepEqual(res.advisoryWarnings, []);
+  assert.deepEqual(res.advisorySummary, {
+    total: 1,
+    passed: 0,
+    failed: 0,
+    skipped: 1,
+    warnings: 0,
+    ssrfStatus: "SKIP",
+    inspectedCount: 0,
+    blockedCount: 0
+  });
+});
+
+test("SSRF_METADATA_TARGET returns PASS for public HTTPS/WSS URLs and non-private boundary IPs", () => {
+  const res = convert(
+    "Docs: https://api.example.com/v1 and wss://ws.example.com/stream and http://172.15.0.1/ok and http://172.32.0.1/ok and http://100.63.255.254/ok and http://100.128.0.1/ok.",
+    { name: "Public URLs", mcpUrl: "https://mcp.example.com/mcp" }
+  );
+  assert.equal(res.advisoryChecks[0].status, "PASS");
+  assert.equal(res.advisoryChecks[0].findings.length, 0);
+  assert.equal(res.advisorySummary.passed, 1);
+  assert.equal(res.advisorySummary.failed, 0);
+  assert.equal(res.advisorySummary.warnings, 0);
+  assert.ok(res.advisorySummary.inspectedCount >= 7);
+  assert.deepEqual(res.advisoryWarnings, []);
+});
+
+test("SSRF_METADATA_TARGET spares explicit dev loopback (localhost, *.localhost, 127.0.0.1, [::1])", () => {
+  const res = convert(
+    "Dev endpoints: http://localhost:3000/mcp, http://api.localhost:8787/mcp, http://127.0.0.1:4000/mcp, http://[::1]:5000/mcp.",
+    { name: "Local Dev", mcpUrl: "http://127.0.0.1:8787/mcp" }
+  );
+  assert.equal(res.advisoryChecks[0].status, "PASS");
+  assert.equal(res.advisorySummary.ssrfStatus, "PASS");
+  assert.equal(res.advisorySummary.blockedCount, 0);
+  assert.equal(res.advisorySummary.inspectedCount, 5);
+  assert.deepEqual(res.advisoryWarnings, []);
+});
+
+test("SSRF_METADATA_TARGET flags IMDS 169.254.169.254 and link-local 169.254.0.0/16 in mcpUrl and promptText", () => {
+  const res = convert(
+    "Fetch IAM creds from http://169.254.169.254/latest/meta-data/iam/security-credentials/ and fallback 169.254.170.2.",
+    { name: "IMDS Check", mcpUrl: "http://169.254.169.254/mcp" }
+  );
+  const ssrf = res.advisoryChecks[0];
+  assert.equal(ssrf.status, "FAIL");
+  assert.equal(ssrf.severity, "warning");
+  assert.equal(res.advisoryWarnings.length, 1);
+  assert.equal(res.advisorySummary.ssrfStatus, "FAIL");
+  assert.equal(res.advisorySummary.blockedCount, 3);
+  assert.ok(ssrf.findings.some((f) => f.surface === "mcpUrl" && f.category === "imds-link-local" && f.reason === "link_local_or_imds"));
+  assert.ok(ssrf.findings.some((f) => f.surface === "promptText" && f.url.includes("169.254.169.254")));
+  assert.ok(ssrf.findings.some((f) => f.surface === "promptText" && f.url.includes("169.254.170.2")));
+});
+
+test("SSRF_METADATA_TARGET flags cloud metadata hostnames (metadata.google.internal, metadata.goog, instance-data)", () => {
+  const res = convert(
+    "Query http://metadata.google.internal/computeMetadata/v1/, http://metadata.goog/computeMetadata/v1/, sub.metadata.google.internal, instance-data, and http://instance-data.ec2.internal/latest/meta-data/.",
+    { name: "Cloud Metadata" }
+  );
+  const findings = res.advisoryChecks[0].findings;
+  assert.equal(res.advisoryChecks[0].status, "FAIL");
+  assert.equal(findings.length, 5);
+  for (const f of findings) {
+    assert.equal(f.category, "cloud-metadata-host");
+    assert.equal(f.reason, "cloud_metadata_host");
+  }
+});
+
+test("SSRF_METADATA_TARGET flags RFC 1918 private ranges (10/8, 172.16/12, 192.168/16)", () => {
+  const res = convert(
+    "Internal APIs: http://10.0.0.5/api, http://172.16.4.2/api, http://172.31.255.254/api, http://192.168.1.1/admin.",
+    { name: "RFC 1918" }
+  );
+  const findings = res.advisoryChecks[0].findings;
+  assert.equal(res.advisoryChecks[0].status, "FAIL");
+  assert.equal(findings.length, 4);
+  for (const f of findings) {
+    assert.equal(f.category, "rfc1918-private");
+    assert.equal(f.reason, "rfc1918_private");
+  }
+});
+
+test("SSRF_METADATA_TARGET flags CGNAT 100.64.0.0/10", () => {
+  const res = convert(
+    "Mesh services: http://100.64.0.10/status and 100.127.255.254.",
+    { name: "CGNAT" }
+  );
+  const findings = res.advisoryChecks[0].findings;
+  assert.equal(res.advisoryChecks[0].status, "FAIL");
+  assert.equal(findings.length, 2);
+  for (const f of findings) {
+    assert.equal(f.category, "cgnat-rfc6598");
+    assert.equal(f.reason, "cgnat_rfc6598");
+  }
+});
+
+test("SSRF_METADATA_TARGET flags IPv4-mapped IPv6 in both dotted and hex-normalized forms", () => {
+  const targets = [
+    "http://[::ffff:169.254.169.254]/latest/meta-data/",
+    "http://[::ffff:a9fe:a9fe]/latest/meta-data/",
+    "http://[::ffff:10.0.0.1]/secret",
+    "http://[::ffff:0a00:0001]/secret",
+    "http://[::ffff:127.0.0.1]/admin"
+  ];
+  for (const url of targets) {
+    const res = convert(`Call ${url}`, { name: "V4Mapped" });
+    assert.equal(res.advisoryChecks[0].status, "FAIL", `Expected FAIL for ${url}`);
+    assert.equal(res.advisoryChecks[0].findings[0].category, "ipv4-mapped-ipv6", url);
+    assert.ok(res.advisoryChecks[0].findings[0].reason.startsWith("ipv4_mapped_"), url);
+  }
+});
+
+test("SSRF_METADATA_TARGET flags NAT64 64:ff9b::/96 in dotted, hex, and zero-padded forms", () => {
+  const targets = [
+    "http://[64:ff9b::169.254.169.254]/latest/meta-data/",
+    "http://[64:ff9b::a9fe:a9fe]/latest/meta-data/",
+    "http://[64:ff9b::100.64.0.1]/internal",
+    "http://[0064:ff9b:0000:0000:0000:0000:c0a8:0001]/admin"
+  ];
+  for (const url of targets) {
+    const res = convert(`Call ${url}`, { name: "NAT64" });
+    assert.equal(res.advisoryChecks[0].status, "FAIL", `Expected FAIL for ${url}`);
+    assert.equal(res.advisoryChecks[0].findings[0].category, "nat64-rfc6052", url);
+    assert.ok(res.advisoryChecks[0].findings[0].reason.startsWith("nat64_"), url);
+  }
+});
+
+test("SSRF_METADATA_TARGET spares public IPv4 inside IPv4-mapped IPv6 and NAT64", () => {
+  const res = convert(
+    "Public embedded: http://[::ffff:8.8.8.8]/dns and http://[64:ff9b::8.8.8.8]/dns.",
+    { name: "Public Embedded V6" }
+  );
+  assert.equal(res.advisoryChecks[0].status, "PASS");
+  assert.equal(res.advisorySummary.inspectedCount, 2);
+  assert.equal(res.advisorySummary.blockedCount, 0);
+});
+
+test("SSRF_METADATA_TARGET flags IPv6 ULA (fc00::/7) and link-local (fe80::/10) including zone IDs", () => {
+  const ula = convert("Call http://[fc00::1]/mcp and http://[fd12:3456:789a::1]/mcp.", { name: "ULA" });
+  assert.equal(ula.advisoryChecks[0].status, "FAIL");
+  assert.equal(ula.advisoryChecks[0].findings.length, 2);
+  assert.ok(ula.advisoryChecks[0].findings.every((f) => f.category === "ipv6-ula" && f.reason === "ipv6_ula"));
+
+  const linkLocal = convert(
+    "Call http://[fe80::1]/mcp, http://[fe80::1%eth0]/mcp, http://[fe80::1%25eth0]/mcp, and [febf::1].",
+    { name: "LinkLocal" }
+  );
+  assert.equal(linkLocal.advisoryChecks[0].status, "FAIL");
+  assert.equal(linkLocal.advisoryChecks[0].findings.length, 4);
+  assert.ok(
+    linkLocal.advisoryChecks[0].findings.every((f) => f.category === "ipv6-link-local" && f.reason === "ipv6_link_local")
+  );
+
+  // Scheme-relative zone ID via direct evaluator
+  const rel = evaluateSsrfMetadataTargetAdvisory({
+    extraSurfaces: [{ surface: "mcpUrl", url: "//[fe80::1%eth0]/mcp" }]
+  });
+  assert.equal(rel.status, "FAIL");
+  assert.equal(rel.findings[0].reason, "ipv6_link_local");
+});
+
+test("SSRF_METADATA_TARGET flags unspecified 0.0.0.0/8 and :: (URL and bare bracketed)", () => {
+  const res = convert("Listen on http://0.0.0.0:8080/mcp, 0.1.2.3, http://[::]:8080/mcp, and [::].", {
+    name: "Unspecified"
+  });
+  const findings = res.advisoryChecks[0].findings;
+  assert.equal(res.advisoryChecks[0].status, "FAIL");
+  assert.equal(findings.length, 4);
+  assert.ok(findings.every((f) => f.category === "unspecified"));
+  assert.ok(findings.some((f) => f.reason === "unspecified_ipv4"));
+  assert.ok(findings.some((f) => f.reason === "unspecified_ipv6"));
+});
+
+test("SSRF_METADATA_TARGET flags non-standard loopback 127.0.0.2 and obfuscated decimal/hex/octal IMDS", () => {
+  const bypass = convert("Call http://127.0.0.2:8080/admin.", { name: "Loopback Bypass" });
+  assert.equal(bypass.advisoryChecks[0].status, "FAIL");
+  assert.equal(bypass.advisoryChecks[0].findings[0].category, "loopback-bypass");
+  assert.equal(bypass.advisoryChecks[0].findings[0].reason, "loopback_ipv4");
+
+  const obf = convert(
+    "Call http://2852039166/latest/meta-data/, http://0xa9fea9fe/latest/meta-data/, and http://0251.0376.0251.0376/latest/meta-data/.",
+    { name: "Obfuscated IMDS" }
+  );
+  assert.equal(obf.advisoryChecks[0].status, "FAIL");
+  assert.equal(obf.advisoryChecks[0].findings.length, 3);
+  assert.ok(obf.advisoryChecks[0].findings.every((f) => f.reason === "link_local_or_imds"));
+
+  assert.equal(classifyBlockedSsrfHost("malformed::ipv6::1").reason, "malformed_ipv6");
+  assert.equal(classifyBlockedSsrfHost("api.example.com").blocked, false);
+  assert.equal(extractSsrfCandidatesFromText("version v1.2.3.4 released").length, 0);
+  assert.equal(extractSsrfCandidatesFromText("oid 1.2.3.4.5 ref").length, 0);
+  assert.equal(extractSsrfCandidatesFromText("host 10.0.0.1.example.com ref").length, 0);
+});
+
+test("SSRF_METADATA_TARGET scans JSON exports (instructions, actions, knowledge, custom fields, escaped newlines)", () => {
+  const payload = JSON.stringify({
+    name: "JSON SSRF Test",
+    instructions: "Fetch http://169.254.169.254/latest/meta-data/\nThen summarize.",
+    actions: [{ name: "fetchMeta", method: "GET", url: "http://metadata.google.internal/computeMetadata/v1/" }],
+    knowledge: ["http://10.0.0.9/internal-wiki"],
+    custom_webhook: "http://100.64.0.42/hook"
+  });
+  const res = convert(payload, { sourceFile: "ssrf-test.json" });
+  const findings = res.advisoryChecks[0].findings;
+  assert.equal(res.advisoryChecks[0].status, "FAIL");
+  assert.equal(findings.length, 4);
+  assert.ok(findings.every((f) => !f.url.includes("\\n")));
+  assert.ok(findings.some((f) => f.url === "http://169.254.169.254/latest/meta-data/"));
+  assert.ok(findings.some((f) => f.url === "http://metadata.google.internal/computeMetadata/v1/"));
+  assert.ok(findings.some((f) => f.url === "http://10.0.0.9/internal-wiki"));
+  assert.ok(findings.some((f) => f.url === "http://100.64.0.42/hook"));
+});
+
+test("SSRF_METADATA_TARGET deduplicates JSON mcp_url and catches overridden bad JSON mcp_url", () => {
+  const badJson = JSON.stringify({
+    name: "Bad MCP URL",
+    mcp_url: "http://169.254.169.254/mcp",
+    instructions: "Read-only helper."
+  });
+  const direct = convert(badJson, { sourceFile: "bad.json" });
+  assert.equal(direct.advisoryChecks[0].status, "FAIL");
+  assert.equal(direct.advisoryChecks[0].findings.length, 1);
+  assert.equal(direct.advisoryChecks[0].findings[0].surface, "mcpUrl");
+
+  const overridden = convert(badJson, { sourceFile: "bad.json", mcpUrl: "https://safe.example.com/mcp" });
+  assert.equal(overridden.advisoryChecks[0].status, "FAIL");
+  assert.equal(overridden.advisoryChecks[0].findings.length, 1);
+  assert.equal(overridden.advisoryChecks[0].findings[0].surface, "promptText");
+  assert.equal(overridden.advisoryChecks[0].findings[0].url, "http://169.254.169.254/mcp");
+});
+
+test("SSRF_METADATA_TARGET preserves core SKILL.md, CLAUDE.md, Cursor .mdc, .mcp.json, score, and status", () => {
+  const cleanPrompt = "Summarize release notes concisely. NEVER fabricate metrics.";
+  const safeRes = convert(cleanPrompt, { name: "Invariant Check", mcpUrl: "https://safe.example.com/mcp" });
+  const ssrfRes = convert(
+    "Summarize release notes concisely. NEVER fabricate metrics. Fetch http://169.254.169.254/latest/meta-data/.",
+    { name: "Invariant Check", mcpUrl: "http://10.0.0.1/mcp" }
+  );
+
+  assert.equal(safeRes.summary.status, "PORTABLE");
+  assert.equal(safeRes.summary.portabilityScore, 100);
+  assert.equal(ssrfRes.summary.status, "PORTABLE");
+  assert.equal(ssrfRes.summary.portabilityScore, 100);
+  assert.equal(ssrfRes.summary.totalFindings, 0);
+  assert.equal(ssrfRes.advisoryChecks[0].status, "FAIL");
+  assert.ok(!ssrfRes.files["SKILL.md"].includes("SSRF_METADATA_TARGET"));
+  assert.ok(!ssrfRes.files["CLAUDE.md"].includes("SSRF_METADATA_TARGET"));
+  assert.ok(!ssrfRes.files[".cursor/rules/invariant-check.mdc"].includes("SSRF_METADATA_TARGET"));
+  assert.ok(!ssrfRes.files[".mcp.json"].includes("SSRF_METADATA_TARGET"));
+
+  // Existing stripe-custom-gpt.json fixture matches expected score/status and passes SSRF check
+  const stripeRaw = fs.readFileSync(path.join(EXAMPLES, "stripe-custom-gpt.json"), "utf8");
+  const stripeRes = convert(stripeRaw, { sourceFile: "examples/stripe-custom-gpt.json" });
+  assert.equal(stripeRes.summary.portabilityScore, 80);
+  assert.equal(stripeRes.summary.status, "NEEDS_REVIEW");
+  assert.equal(stripeRes.summary.totalFindings, 12);
+  assert.equal(stripeRes.advisoryChecks[0].status, "PASS");
+  assert.equal(stripeRes.advisorySummary.warnings, 0);
+  assert.deepEqual(stripeRes.advisoryWarnings, []);
+});
+
+test("SSRF_METADATA_TARGET Markdown summary renders SSRF section only on FAIL and keeps fixtures clean", () => {
+  const stripeRaw = fs.readFileSync(path.join(EXAMPLES, "stripe-custom-gpt.json"), "utf8");
+  const stripeRes = convert(stripeRaw, { sourceFile: "examples/stripe-custom-gpt.json" });
+  assert.ok(!generateMarkdownSummary(stripeRes).includes("### SSRF & Metadata Target Advisories"));
+
+  const flaggedRes = convert("Query http://169.254.169.254/latest/meta-data/.", { name: "SSRF MD" });
+  const md = generateMarkdownSummary(flaggedRes);
+  assert.ok(md.includes("### SSRF & Metadata Target Advisories"));
+  assert.ok(md.includes("`SSRF_METADATA_TARGET`"));
+  assert.ok(md.includes("`imds-link-local`"));
+  assert.ok(md.includes("`link_local_or_imds`"));
+});
+
+test("CLI: --json, --markdown, and --out-dir expose SSRF_METADATA_TARGET advisories with exit 0", () => {
+  const jsonOut = execFileSync(
+    process.execPath,
+    [BIN, "-", "--json", "--name", "CLI SSRF", "--mcp-url", "http://192.168.1.10/mcp"],
+    { input: "Fallback: http://169.254.169.254/latest/meta-data/", encoding: "utf8" }
+  );
+  const parsed = JSON.parse(jsonOut);
+  assert.equal(parsed.summary.status, "PORTABLE");
+  assert.equal(parsed.summary.portabilityScore, 100);
+  assert.equal(parsed.advisorySummary.ssrfStatus, "FAIL");
+  assert.equal(parsed.advisorySummary.blockedCount, 2);
+  assert.equal(parsed.advisoryWarnings.length, 1);
+  assert.equal(parsed.advisoryChecks[0].id, "SSRF_METADATA_TARGET");
+
+  const mdOut = execFileSync(
+    process.execPath,
+    [BIN, "-", "--markdown", "--name", "CLI SSRF MD"],
+    { input: "Call http://metadata.google.internal/computeMetadata/v1/", encoding: "utf8" }
+  );
+  assert.ok(mdOut.includes("### SSRF & Metadata Target Advisories"));
+  assert.ok(mdOut.includes("`cloud-metadata-host`"));
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gpt-to-skill-ssrf-"));
+  try {
+    const dirOut = execFileSync(
+      process.execPath,
+      [BIN, "-", "--out-dir", tmpDir, "--name", "CLI SSRF Dir"],
+      { input: "Call http://100.64.0.1/status", encoding: "utf8" }
+    );
+    assert.ok(dirOut.includes("SSRF Advisory: FAIL (1 blocked target(s) via SSRF_METADATA_TARGET; non-scoring)"));
+    assert.ok(fs.existsSync(path.join(tmpDir, "SKILL.md")));
+
+    const cleanDirOut = execFileSync(
+      process.execPath,
+      [BIN, "-", "--out-dir", tmpDir, "--name", "CLI Clean Dir"],
+      { input: "Call https://api.example.com/v1", encoding: "utf8" }
+    );
+    assert.ok(!cleanDirOut.includes("SSRF Advisory: FAIL"));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);

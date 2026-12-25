@@ -124,8 +124,8 @@ gpt-to-skill <input-file | -> [options]
 | `-i, --input <path>` | Input file path (`.json` or `.md`), or `-` for stdin |
 | `-f, --format <fmt>` | Output format: `all` \| `skill` \| `claude` \| `cursor` \| `mcp` (default: `all`) |
 | `-o, --out-dir <dir>` | Write generated files to directory (creates `.cursor/rules/` automatically) |
-| `--json` | Emit structured JSON report (`meta`, `summary`, `findings`, `advisories`, `compressionRisk`, `files`) to stdout |
-| `--markdown` | Emit GitHub PR-comment migration summary (shields.io badge, source platform, tools/actions count, OAuth 2.1 readiness, risk flags table, conditional `### Compression Survival Advisories`) |
+| `--json` | Emit structured JSON report (`meta`, `summary`, `findings`, `advisories`, `compressionRisk`, `advisoryChecks`, `advisorySummary`, `advisoryWarnings`, `files`) to stdout |
+| `--markdown` | Emit GitHub PR-comment migration summary (shields.io badge, source platform, tools/actions count, OAuth 2.1 readiness, risk flags table, conditional `### Compression Survival Advisories` & `### SSRF & Metadata Target Advisories`) |
 | `--name <title>` | Override skill display name |
 | `--slug <slug>` | Override output slug (used for `.cursor/rules/<slug>.mdc` and `mcpServers` key) |
 | `--mcp-url <url>` | Override target Streamable HTTP MCP endpoint (normalized to canonical `/mcp`) |
@@ -164,6 +164,18 @@ Alongside the 10 rewrite/audit rules above (without changing `portabilityScore`,
 - **JSON output:** Exposed additively on `advisories` and `compressionRisk` (`{ flagged, buryCutoff, promptLength, totalNormativeClauses, buriedClauses }`).
 - **Markdown output:** Renders a conditional `### Compression Survival Advisories` section only when `advisories` is non-empty (concise `< 320`-char prompts and front-loaded `< 160`-char safety rules emit `0` advisories).
 
+### Additive SSRF & Metadata Target Advisory (`SSRF_METADATA_TARGET`)
+
+Matching [`actionbridge-mcp`](https://github.com/yibai2175-ai/actionbridge-mcp) `convertPromptToSkillMd` SSRF parity, `convert()` inspects explicit `mcpUrl` values and URLs/IP literals embedded in prompt text and JSON exports (including `instructions`, `actions`, `knowledge`, and custom string fields) without altering `SKILL.md`, `CLAUDE.md`, `.cursor/rules/<slug>.mdc`, `.mcp.json`, `portabilityScore`, `status`, or CLI exit codes.
+
+| Advisory ID | Severity | Scope | What It Detects |
+| :--- | :---: | :---: | :--- |
+| `SSRF_METADATA_TARGET` | `warning` | `urls` | IMDS / link-local (`169.254.0.0/16`), cloud metadata hostnames (`metadata.google.internal`, `metadata.goog`, `instance-data`, `instance-data.ec2.internal`), RFC 1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), CGNAT (`100.64.0.0/10`), IPv4-mapped IPv6 (`::ffff:0:0/96`, dotted & hex), NAT64 (`64:ff9b::/96`), IPv6 ULA (`fc00::/7`), IPv6 link-local (`fe80::/10`, incl. zone IDs), unspecified (`0.0.0.0/8`, `::`), non-standard loopback (`127.0.0.2`), and obfuscated decimal/hex/octal IPv4. Spares public hosts (including public IPv4 inside `::ffff:` / `64:ff9b::`) and explicit dev loopback (`localhost`, `*.localhost`, `127.0.0.1`, `[::1]`). |
+
+- **JSON output:** Exposed additively on `advisoryChecks`, `advisorySummary` (`{ total, passed, failed, skipped, warnings, ssrfStatus, inspectedCount, blockedCount }`), and `advisoryWarnings`. Status is `SKIP` when no explicit `mcpUrl` or embedded URLs are present, `PASS` when inspected URLs are safe, and `FAIL` when blocked targets are found.
+- **Markdown output:** Renders a conditional `### SSRF & Metadata Target Advisories` table only when `advisoryWarnings` is non-empty.
+- **`--out-dir` output:** Prints a single non-scoring `SSRF Advisory: FAIL (...)` notice only when blocked targets are detected.
+
 ---
 
 ## Included Before / After Fixtures
@@ -189,9 +201,12 @@ const result = convert(rawPromptOrJson, {
   scopes: ["mcp:read", "billing:invoices"]
 });
 
-console.log(result.summary);         // { totalFindings, replacedCount, strippedCount, flaggedCount, redactedCount, portabilityScore, status }
-console.log(result.compressionRisk); // { flagged, buryCutoff, promptLength, totalNormativeClauses, buriedClauses }
-console.log(result.advisories);      // [] or [{ id: "BURIED_NORMATIVE_CONSTRAINT", severity: "medium", status: "WARN", ... }]
+console.log(result.summary);          // { totalFindings, replacedCount, strippedCount, flaggedCount, redactedCount, portabilityScore, status }
+console.log(result.compressionRisk);  // { flagged, buryCutoff, promptLength, totalNormativeClauses, buriedClauses }
+console.log(result.advisories);       // [] or [{ id: "BURIED_NORMATIVE_CONSTRAINT", severity: "medium", status: "WARN", ... }]
+console.log(result.advisorySummary);  // { total: 1, passed, failed, skipped, warnings, ssrfStatus, inspectedCount, blockedCount }
+console.log(result.advisoryChecks);   // [{ id: "SSRF_METADATA_TARGET", status: "PASS" | "FAIL" | "SKIP", findings, evidence, ... }]
+console.log(result.advisoryWarnings); // [] or failed SSRF advisory checks
 console.log(result.files["SKILL.md"]);
 console.log(result.files[".mcp.json"]);
 
@@ -205,7 +220,7 @@ const cursorOnly = selectFormatFiles(result.files, "cursor", result.cursorRulePa
 
 ```bash
 npm run check      # node --check on lib/, bin/, and test/
-npm test           # 15 unit + fixture + secret-redaction + compression-survival + markdown + CLI integration checks
+npm test           # 33 unit + fixture + secret-redaction + compression-survival + SSRF parity + markdown + CLI checks
 npm run self-test  # Built-in zero-filesystem self-test (5/5 checks)
 ```
 

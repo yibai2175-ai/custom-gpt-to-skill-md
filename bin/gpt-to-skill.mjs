@@ -24,7 +24,7 @@ OPTIONS
   -i, --input <path>      Input file path (or "-" for stdin)
   -f, --format <fmt>      Output format: ${VALID_FORMATS.join(" | ")} (default: all)
   -o, --out-dir <dir>     Write generated files to directory (creates subdirs)
-      --json              Emit structured JSON report + advisories/compressionRisk + generated files
+      --json              Emit structured JSON report + advisories + SSRF advisoryChecks/advisorySummary/advisoryWarnings + files
       --markdown          Emit GitHub PR-comment migration summary with shields.io badge
       --name <title>      Override skill display name
       --slug <slug>       Override output slug (used for .cursor/rules/<slug>.mdc)
@@ -205,6 +205,9 @@ function main() {
       findings: result.findings,
       advisories: result.advisories,
       compressionRisk: result.compressionRisk,
+      advisoryChecks: result.advisoryChecks,
+      advisorySummary: result.advisorySummary,
+      advisoryWarnings: result.advisoryWarnings,
       writtenFiles: writtenPaths,
       files: selectedFiles
     };
@@ -230,6 +233,11 @@ function main() {
         `flagged=${result.summary.flaggedCount} redacted=${result.summary.redactedCount} | ` +
         `score=${result.summary.portabilityScore}/100 (${result.summary.status})\n`
     );
+    if (result.advisorySummary?.blockedCount > 0) {
+      process.stdout.write(
+        `SSRF Advisory: FAIL (${result.advisorySummary.blockedCount} blocked target(s) via SSRF_METADATA_TARGET; non-scoring)\n`
+      );
+    }
     return;
   }
 
