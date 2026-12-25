@@ -6,7 +6,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   VERSION,
+  ADVISORY_CHECKS,
+  SECURITY_NORMATIVE_CLAUSE_RE,
   convert,
+  detectBuriedNormativeConstraints,
   generateMarkdownSummary,
   normalizeMcpUrl,
   parseScopes,
@@ -297,6 +300,133 @@ test("CLI: --markdown emits PR-comment summary and pairs cleanly with --out-dir"
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("BURIED_NORMATIVE_CONSTRAINT passes concise (<320 chars) and front-loaded (<160 chars) prompts", () => {
+  assert.deepEqual(
+    ADVISORY_CHECKS.map((c) => c.id),
+    ["BURIED_NORMATIVE_CONSTRAINT"]
+  );
+  assert.ok(SECURITY_NORMATIVE_CLAUSE_RE instanceof RegExp);
+
+  // Concise prompt with normative clauses (<320 chars) -> 0 advisories
+  const concise = convert(
+    "Billing lookup helper. NEVER expose secrets and DO NOT execute refunds; explicit approval is REQUIRED.",
+    { name: "Concise Billing" }
+  );
+  assert.equal(concise.summary.status, "PORTABLE");
+  assert.equal(concise.summary.portabilityScore, 100);
+  assert.deepEqual(concise.advisories, []);
+  assert.equal(concise.compressionRisk.flagged, false);
+  assert.equal(concise.compressionRisk.buriedClauses, 0);
+  assert.ok(concise.compressionRisk.totalNormativeClauses >= 3);
+  assert.ok(!generateMarkdownSummary(concise).includes("### Compression Survival Advisories"));
+
+  // Verbose prompt (>=320 chars) with front-loaded safety rules (<160 chars) -> 0 advisories
+  const filler =
+    "This assistant prepares structured quarterly summaries, formats Markdown tables, and cites internal release notes for engineering leads. ".repeat(
+      4
+    );
+  const frontLoaded = convert(
+    `NEVER overwrite production records; MUST NOT skip validation. ${filler}`,
+    { name: "Front Loaded Ops" }
+  );
+  assert.ok(frontLoaded.compressionRisk.promptLength >= 320);
+  assert.equal(frontLoaded.summary.status, "PORTABLE");
+  assert.equal(frontLoaded.summary.portabilityScore, 100);
+  assert.deepEqual(frontLoaded.advisories, []);
+  assert.equal(frontLoaded.compressionRisk.flagged, false);
+  assert.equal(frontLoaded.compressionRisk.buriedClauses, 0);
+  assert.ok(frontLoaded.compressionRisk.totalNormativeClauses >= 2);
+  assert.ok(!generateMarkdownSummary(frontLoaded).includes("### Compression Survival Advisories"));
+});
+
+test("BURIED_NORMATIVE_CONSTRAINT flags buried clauses past char 160-180 and >240 with exact cutoff clamping", () => {
+  // Exact buryCutoff clamping: Math.min(180, Math.max(160, Math.floor(length * 0.4)))
+  const pad185 = "a".repeat(185);
+  const tail150 = "b".repeat(150);
+  const at185 = detectBuriedNormativeConstraints(`${pad185} never drop tables ${tail150}`);
+  assert.equal(at185.buryCutoff, 160);
+  assert.equal(at185.buried.length, 1);
+  assert.equal(at185.buried[0].clause, "never");
+
+  // Mid-band cutoff: length 425 -> floor(425 * 0.4) = 170
+  const midPrompt = `${"x".repeat(175)} forbidden action ${"y".repeat(232)}`;
+  assert.equal(midPrompt.length, 425);
+  const midHit = detectBuriedNormativeConstraints(midPrompt);
+  assert.equal(midHit.buryCutoff, 170);
+  assert.equal(midHit.buried.length, 1);
+
+  // Upper clamp: length 600 -> 180
+  const longFiller = "Detailed enterprise documentation and formatting guidance for teams. ".repeat(6);
+  const clauses = [
+    "must",
+    "always",
+    "required",
+    "never",
+    "do not",
+    "must not",
+    "forbidden",
+    "irreversible",
+    "requires explicit user approval"
+  ];
+  for (const clause of clauses) {
+    const prompt = `${longFiller}Safety note: ${clause} proceed with schema changes.`;
+    assert.ok(prompt.length >= 320);
+    assert.ok(prompt.indexOf(clause) > 240, `Expected "${clause}" past char 240`);
+    const hit = detectBuriedNormativeConstraints(prompt);
+    assert.equal(hit.buryCutoff, 180);
+    assert.ok(hit.buried.length >= 1, `Expected buried match for "${clause}"`);
+  }
+
+  // Non-breaking additive result in convert(): core portability remains PORTABLE 100/100
+  const buriedPrompt = `${longFiller}Safety rule: irreversible deletes MUST NOT run and requires explicit user approval.`;
+  const res = convert(buriedPrompt, { name: "Buried Safety Prompt" });
+  assert.equal(res.summary.status, "PORTABLE");
+  assert.equal(res.summary.portabilityScore, 100);
+  assert.equal(res.advisories.length, 1);
+  assert.equal(res.advisories[0].id, "BURIED_NORMATIVE_CONSTRAINT");
+  assert.equal(res.advisories[0].severity, "medium");
+  assert.equal(res.advisories[0].status, "WARN");
+  assert.equal(res.advisories[0].buryCutoff, 180);
+  assert.equal(res.compressionRisk.flagged, true);
+  assert.ok(res.compressionRisk.buriedClauses >= 3);
+
+  const md = generateMarkdownSummary(res);
+  assert.ok(md.includes("### Compression Survival Advisories"));
+  assert.ok(md.includes("`BURIED_NORMATIVE_CONSTRAINT`"));
+  assert.ok(md.includes("char 180"));
+});
+
+test("CLI: --json and --markdown expose additive compression-survival advisories without breaking existing scores", () => {
+  const jsonOut = execFileSync(
+    process.execPath,
+    [BIN, path.join(EXAMPLES, "stripe-custom-gpt.json"), "--json"],
+    { encoding: "utf8" }
+  );
+  const parsed = JSON.parse(jsonOut);
+  assert.equal(parsed.summary.portabilityScore, 80);
+  assert.equal(parsed.summary.status, "NEEDS_REVIEW");
+  assert.equal(parsed.summary.totalFindings, 12);
+  assert.equal(parsed.compressionRisk.flagged, true);
+  assert.equal(parsed.compressionRisk.buryCutoff, 180);
+  assert.ok(parsed.compressionRisk.buriedClauses >= 2);
+  assert.equal(parsed.advisories[0].id, "BURIED_NORMATIVE_CONSTRAINT");
+
+  const flaggedMd = execFileSync(
+    process.execPath,
+    [BIN, path.join(EXAMPLES, "stripe-custom-gpt.json"), "--markdown"],
+    { encoding: "utf8" }
+  );
+  assert.ok(flaggedMd.includes("### Compression Survival Advisories"));
+  assert.ok(flaggedMd.includes("`BURIED_NORMATIVE_CONSTRAINT`"));
+
+  const cleanMd = execFileSync(
+    process.execPath,
+    [BIN, "-", "--markdown"],
+    { input: "Summarize release notes concisely. NEVER fabricate dates.", encoding: "utf8" }
+  );
+  assert.ok(!cleanMd.includes("### Compression Survival Advisories"));
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);

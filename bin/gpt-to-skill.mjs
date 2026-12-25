@@ -24,7 +24,7 @@ OPTIONS
   -i, --input <path>      Input file path (or "-" for stdin)
   -f, --format <fmt>      Output format: ${VALID_FORMATS.join(" | ")} (default: all)
   -o, --out-dir <dir>     Write generated files to directory (creates subdirs)
-      --json              Emit structured JSON report + generated files to stdout
+      --json              Emit structured JSON report + advisories/compressionRisk + generated files
       --markdown          Emit GitHub PR-comment migration summary with shields.io badge
       --name <title>      Override skill display name
       --slug <slug>       Override output slug (used for .cursor/rules/<slug>.mdc)
@@ -203,6 +203,8 @@ function main() {
       meta: result.meta,
       summary: result.summary,
       findings: result.findings,
+      advisories: result.advisories,
+      compressionRisk: result.compressionRisk,
       writtenFiles: writtenPaths,
       files: selectedFiles
     };
